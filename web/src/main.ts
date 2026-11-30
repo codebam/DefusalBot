@@ -1,5 +1,5 @@
 import './styles.css';
-import { setAudioEnabled, sfx } from './audio';
+import { bindAudioUnlock, setAudioEnabled, sfx } from './audio';
 import { mockSpawnTestBomb } from './mock';
 import { mountPuzzle, type MountedPuzzle } from './puzzles';
 import {
@@ -125,6 +125,7 @@ async function refreshState(bombId?: string): Promise<void> {
     state = res;
     clockSkewMs = res.serverNow - Date.now();
     if (res.deflectedNotice) {
+      sfx.deflect();
       showToast('🦺 Your Kevlar Vest auto-deflected that bomb back to sender!', 'success');
     }
     if (res.activeBomb?.awaitingPassTarget) {
@@ -215,6 +216,7 @@ async function beginAttempt(action: 'pass' | 'defuse'): Promise<void> {
     toastMsg = null;
     currentAttempt = attempt;
     resultState = null;
+    sfx.arm();
     setPuzzleInteractionLock(true);
     render();
     mountActivePuzzle();
@@ -337,7 +339,7 @@ async function handlePassOrDrop(createNew: boolean, useShare: boolean): Promise<
     });
 
     if (res.deflected) {
-      sfx.warn();
+      sfx.deflect();
       haptic.notify('warning');
       showToast('🦺 BOOMERANG! Target had a Kevlar Vest — bomb bounced back with half fuse!', 'error');
       pendingPassBombId = null;
@@ -352,7 +354,7 @@ async function handlePassOrDrop(createNew: boolean, useShare: boolean): Promise<
       sharedNative = await sharePreparedMessage(res.preparedMessageId);
     }
 
-    sfx.success();
+    sfx.passWhoosh();
     haptic.notify('success');
     pendingPassBombId = null;
     selectedModifier = null;
@@ -382,7 +384,7 @@ async function buyShopItem(itemId: string): Promise<void> {
     const res = await callEndpoint<{ invoiceUrl: string }>('createStarInvoice', { itemId });
     const status = await openStarsInvoice(res.invoiceUrl);
     if (status === 'paid') {
-      sfx.success();
+      sfx.starBuy();
       haptic.notify('success');
       showToast('⭐ Purchase confirmed! Added to your sabotage kit.', 'success');
       // Slight delay so Telegram webhook processes successful_payment in prod
@@ -828,6 +830,7 @@ function bindEvents(): void {
     prefs = { ...prefs, audio: !prefs.audio };
     setAudioEnabled(prefs.audio);
     savePrefs(prefs);
+    if (prefs.audio) sfx.click();
     render();
   });
 
@@ -850,6 +853,7 @@ function bindEvents(): void {
 
   document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      sfx.click();
       haptic.select();
       activeTab = btn.dataset.tab as TabId;
       resultState = null;
@@ -946,6 +950,7 @@ function bindEvents(): void {
 
 async function bootstrap(): Promise<void> {
   initTelegramApp();
+  bindAudioUnlock();
   prefs = await loadPrefs();
   setAudioEnabled(prefs.audio);
   setHapticsEnabled(prefs.haptics);

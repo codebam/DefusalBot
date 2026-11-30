@@ -360,7 +360,7 @@ function mountGridSurge(
       if (tapped[stepIdx] !== spec.sequence[stepIdx]) {
         done = true;
         cell.classList.add('is-error');
-        sfx.boom();
+        sfx.miss();
         haptic.notify('error');
         cb.onFail({ tappedSequence: tapped, elapsedMs: Date.now() - startedAt, failed: true });
         return;
@@ -583,7 +583,7 @@ function mountFrequencyLock(
       missFreeze = { needle, targetCenter: stage.targetCenter };
       cancelAnimationFrame(rafId);
       draw();
-      sfx.boom();
+      sfx.miss();
       haptic.notify('error');
       missTimer = window.setTimeout(() => {
         cb.onFail({ locks, elapsedMs: tMs, failed: true });
@@ -639,6 +639,8 @@ function mountSteadyHands(
   let lastPointerY = 0;
 
   let holdMs = 0;
+  let lastMilestone = 0;
+  let spikeSoundPlayed = false;
   let lastFrame = performance.now();
   let lastSampleAt = 0;
   const samples: Array<{ tMs: number; dist: number; inRing: boolean }> = [];
@@ -723,6 +725,11 @@ function mountSteadyHands(
       const deltaSpike = Math.abs(tMs - spec.spikeAtMs);
       if (deltaSpike < 380) {
         spikeActive = true;
+        if (!spikeSoundPlayed) {
+          spikeSoundPlayed = true;
+          sfx.warn();
+          haptic.impact('heavy');
+        }
         const mag = (1 - deltaSpike / 380) * 0.32;
         driftX += Math.cos(spec.spikeAngle) * mag;
         driftY += Math.sin(spec.spikeAngle) * mag;
@@ -755,6 +762,12 @@ function mountSteadyHands(
 
     const pct = Math.min(100, Math.round((holdMs / spec.holdDurationMs) * 100));
     pctEl.textContent = `HOLD ${pct}%`;
+    const milestoneStep = Math.floor(pct / 25);
+    if (milestoneStep > lastMilestone && milestoneStep <= 3) {
+      lastMilestone = milestoneStep;
+      sfx.milestone(milestoneStep);
+      haptic.impact('light');
+    }
 
     // Render scope
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
