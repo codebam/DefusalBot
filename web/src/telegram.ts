@@ -17,12 +17,10 @@ interface TgWebApp {
     chat?: { id: number };
     start_param?: string;
   };
-  isFullscreen?: boolean;
   safeAreaInset?: TgSafeArea;
   contentSafeAreaInset?: TgSafeArea;
   ready?: () => void;
   expand?: () => void;
-  requestFullscreen?: () => void;
   lockOrientation?: () => void;
   unlockOrientation?: () => void;
   disableVerticalSwipes?: () => void;
@@ -114,12 +112,10 @@ export function initTelegramApp(): void {
     wa.setHeaderColor?.('#090b10');
     wa.setBackgroundColor?.('#090b10');
     wa.lockOrientation?.();
-    wa.requestFullscreen?.();
     applySafeAreas(wa);
     const onResize = () => applySafeAreas(wa);
     wa.onEvent?.('safeAreaChanged', onResize);
     wa.onEvent?.('contentSafeAreaChanged', onResize);
-    wa.onEvent?.('fullscreenChanged', onResize);
   } catch {
     // Graceful no-op on older clients
   }
