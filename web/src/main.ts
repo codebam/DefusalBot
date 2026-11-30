@@ -471,7 +471,15 @@ function renderPassTargetPanel(bomb: BombRecord | null, isNewDrop: boolean): str
           <span class="btn-sub">Opens native Telegram chat/friend picker</span>
         </button>
         <button type="button" class="btn-secondary" id="btn-direct-send">
-          🎯 ${isNewDrop ? 'Drop Directly to @Target' : 'Pass Directly in Current Chat'}
+          🎯 ${
+            isNewDrop
+              ? 'Drop Directly to @Target'
+              : selectedTarget.trim()
+                ? `Pass Directly to ${escapeHtml(selectedTarget.trim())}`
+                : bomb && bomb.senderId !== state?.user.id && bomb.senderName
+                  ? `Pass Back to ${escapeHtml(bomb.senderName)}`
+                  : 'Pass Directly in Current Chat'
+          }
         </button>
       </div>
     </div>

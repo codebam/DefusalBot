@@ -78,21 +78,38 @@ export default async function (input, ctx) {
     }
   }
 
-  // Recent targets for 1-tap pass suggestions
+  // Recent targets for 1-tap pass suggestions (prioritize active bomb sender/creator + chat history)
+  const candidateTargetIds = [];
+  if (activeBomb?.senderId && activeBomb.senderId !== caller.id) {
+    candidateTargetIds.push(activeBomb.senderId);
+  }
+  if (activeBomb?.creatorId && activeBomb.creatorId !== caller.id) {
+    candidateTargetIds.push(activeBomb.creatorId);
+  }
+
   const recentRows = await db
-    .select({ targetId: bombHistory.targetId })
+    .select({ actorId: bombHistory.actorId, targetId: bombHistory.targetId })
     .from(bombHistory)
-    .where(eq(bombHistory.actorId, caller.id))
+    .where(
+      activeBomb
+        ? or(eq(bombHistory.bombId, activeBomb.id), eq(bombHistory.actorId, caller.id))
+        : eq(bombHistory.actorId, caller.id),
+    )
     .orderBy(desc(bombHistory.createdAt))
-    .limit(12)
+    .limit(16)
     .all();
+
+  for (const r of recentRows) {
+    if (r.actorId && r.actorId !== caller.id) candidateTargetIds.push(r.actorId);
+    if (r.targetId && r.targetId !== caller.id) candidateTargetIds.push(r.targetId);
+  }
 
   const seenTargetIds = new Set();
   const recentTargets = [];
-  for (const r of recentRows) {
-    if (!r.targetId || r.targetId === caller.id || seenTargetIds.has(r.targetId)) continue;
-    seenTargetIds.add(r.targetId);
-    const u = await db.select().from(users).where(eq(users.id, r.targetId)).get();
+  for (const tid of candidateTargetIds) {
+    if (!tid || tid === caller.id || seenTargetIds.has(tid)) continue;
+    seenTargetIds.add(tid);
+    const u = await db.select().from(users).where(eq(users.id, tid)).get();
     if (u?.username) {
       recentTargets.push({ id: u.id, username: u.username, firstName: u.firstName });
     }

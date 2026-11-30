@@ -663,6 +663,7 @@ export function buildStartAppUrl(botUsername, startParam) {
 export function formatHolderLabel(bomb) {
   if (bomb.holderUsername) return `@${escapeHtml(bomb.holderUsername)}`;
   if (bomb.holderId) return `Agent #${bomb.holderId}`;
+  if (bomb.senderName) return `Anyone except ${escapeHtml(bomb.senderName)}`;
   return 'Anyone who dares';
 }
 

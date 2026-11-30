@@ -487,7 +487,8 @@ export async function claimUnassignedBomb(bomb, callerRow) {
 
   const callerUserNorm = normalizeUsername(callerRow.username);
   const matchesUsername = bomb.holderUsername && callerUserNorm && bomb.holderUsername === callerUserNorm;
-  const isOpenDrop = !bomb.holderUsername && (callerRow.id !== bomb.senderId || !bomb.chatId);
+  const isPrivateSelfTest = Boolean(bomb.chatId && Number(bomb.chatId) === callerRow.id);
+  const isOpenDrop = !bomb.holderUsername && (callerRow.id !== bomb.senderId || isPrivateSelfTest);
 
   if (!matchesUsername && !isOpenDrop) {
     return { bomb, deflected: false };

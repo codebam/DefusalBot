@@ -1,5 +1,5 @@
 import { db, EndpointError } from 'sdk';
-import { eq, and } from 'sdk/db';
+import { eq, and, desc } from 'sdk/db';
 import { bombs, bombHistory } from '../schema.js';
 import {
   FUSE_MS,
@@ -13,6 +13,7 @@ import {
 } from '../lib/game.js';
 import {
   upsertUser,
+  getUserById,
   findUserByUsername,
   consumeItem,
   resolveIfExpired,
@@ -109,9 +110,63 @@ export default async function (input, ctx) {
     appliedModifier = modifier;
   }
 
-  const targetRow = targetUsername ? await findUserByUsername(targetUsername) : null;
+  const callerNorm = normalizeUsername(caller.username);
+  if (targetUsername && callerNorm && targetUsername === callerNorm) {
+    throw new EndpointError('You cannot pass the bomb to yourself!', { code: 'SELF_TARGET' });
+  }
+
+  let targetRow = targetUsername ? await findUserByUsername(targetUsername) : null;
   if (targetRow && targetRow.id === caller.id) {
     throw new EndpointError('You cannot pass the bomb to yourself!', { code: 'SELF_TARGET' });
+  }
+
+  // If no explicit @username was given on a direct pass, bounce it to another participant
+  // (previous sender -> original creator -> recent bomb/chat player) instead of self.
+  if (!targetUsername && !targetRow && !wantShare) {
+    const candidateIds = [];
+    if (bomb.senderId && bomb.senderId !== caller.id) candidateIds.push(bomb.senderId);
+    if (bomb.creatorId && bomb.creatorId !== caller.id && !candidateIds.includes(bomb.creatorId)) {
+      candidateIds.push(bomb.creatorId);
+    }
+
+    const histRows = await db
+      .select({ actorId: bombHistory.actorId, targetId: bombHistory.targetId })
+      .from(bombHistory)
+      .where(eq(bombHistory.bombId, bomb.id))
+      .orderBy(desc(bombHistory.createdAt))
+      .limit(10)
+      .all();
+    for (const h of histRows) {
+      if (h.actorId && h.actorId !== caller.id && !candidateIds.includes(h.actorId)) {
+        candidateIds.push(h.actorId);
+      }
+      if (h.targetId && h.targetId !== caller.id && !candidateIds.includes(h.targetId)) {
+        candidateIds.push(h.targetId);
+      }
+    }
+
+    if (candidateIds.length === 0 && bomb.chatId && Number(bomb.chatId) < 0) {
+      const chatRows = await db
+        .select({ actorId: bombHistory.actorId })
+        .from(bombHistory)
+        .where(eq(bombHistory.chatId, bomb.chatId))
+        .orderBy(desc(bombHistory.createdAt))
+        .limit(10)
+        .all();
+      for (const r of chatRows) {
+        if (r.actorId && r.actorId !== caller.id && !candidateIds.includes(r.actorId)) {
+          candidateIds.push(r.actorId);
+        }
+      }
+    }
+
+    for (const cid of candidateIds) {
+      const u = await getUserById(cid);
+      if (u && u.id !== caller.id) {
+        targetRow = u;
+        break;
+      }
+    }
   }
 
   const escalatedPot = nextPot(bomb.pot);
