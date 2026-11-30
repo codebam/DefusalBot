@@ -296,25 +296,33 @@ function buildWireCut(seed, { passCount, action, modifier, speedScale }) {
 
   const expectedCuts = [idx1];
   const rules = [rule1];
+  const targetCutCount = Math.min(
+    wireCount - (hasFakeout ? 1 : 0),
+    isHard ? (passCount >= 3 ? 3 : 2) : passCount >= 6 ? 3 : passCount >= 3 ? 2 : 1,
+  );
 
-  if (isHard) {
+  while (expectedCuts.length < targetCutCount) {
     const remaining = [];
     for (let i = 0; i < wireCount; i++) {
-      if (i !== idx1) remaining.push(i);
+      if (!expectedCuts.includes(i)) remaining.push(i);
     }
-    const idx2 = pick(rng, remaining);
-    const col2 = wires[idx2];
-    const sameColorRem = remaining.filter((i) => wires[i] === col2);
-    let rule2 = '';
+    if (remaining.length === 0) break;
+    const nextIdx = pick(rng, remaining);
+    const nextCol = wires[nextIdx];
+    const sameColorRem = remaining.filter((i) => wires[i] === nextCol);
+    const prefix = expectedCuts.length === 1 ? 'THEN' : 'FINALLY';
+    let nextRule = '';
     if (sameColorRem.length === 1) {
-      rule2 = `THEN cut the remaining ${col2.toUpperCase()} wire.`;
-    } else if (idx2 === remaining[remaining.length - 1]) {
-      rule2 = `THEN cut the LAST remaining wire (wire #${idx2 + 1}).`;
+      nextRule = `${prefix} cut the remaining ${nextCol.toUpperCase()} wire.`;
+    } else if (nextIdx === remaining[remaining.length - 1]) {
+      nextRule = `${prefix} cut the LAST remaining wire (wire #${nextIdx + 1}).`;
+    } else if (nextIdx === remaining[0]) {
+      nextRule = `${prefix} cut the TOP remaining wire (wire #${nextIdx + 1}).`;
     } else {
-      rule2 = `THEN cut wire #${idx2 + 1} from the top.`;
+      nextRule = `${prefix} cut wire #${nextIdx + 1} from the top.`;
     }
-    expectedCuts.push(idx2);
-    rules.push(rule2);
+    expectedCuts.push(nextIdx);
+    rules.push(nextRule);
   }
 
   let decoyIndex = null;
@@ -406,16 +414,16 @@ function buildFrequencyLock(seed, { passCount, action, modifier, speedScale }) {
   const isHard = action === 'defuse';
   const hasFakeout = modifier === 'fakeout';
   const locksRequired = isHard ? 4 : 3;
-  const baseFreq = +Math.min(3.2, 1.35 * speedScale).toFixed(3);
+  const baseFreq = +Math.min(isHard ? 2.65 : 2.35, 1.3 * speedScale).toFixed(3);
 
   const stages = [];
   for (let i = 0; i < locksRequired; i++) {
     const targetCenter = +(0.24 + rng() * 0.52).toFixed(3);
     const halfWidth = +Math.max(
-      0.068,
-      (isHard ? 0.125 : 0.155) - i * 0.02 - Math.min(0.025, passCount * 0.005),
+      0.088,
+      (isHard ? 0.135 : 0.16) - i * 0.016 - Math.min(0.028, passCount * 0.005),
     ).toFixed(3);
-    const freq = +(baseFreq * (1 + i * 0.14)).toFixed(3);
+    const freq = +Math.min(3.35, baseFreq * (1 + i * 0.11)).toFixed(3);
     const phase = +(rng() * Math.PI * 2).toFixed(3);
     let decoyCenter = null;
     if (hasFakeout && i === 1) {
@@ -454,10 +462,10 @@ function buildSteadyHands(seed, { passCount, action, modifier, speedScale }) {
   const hasFakeout = modifier === 'fakeout';
   const holdDurationMs = isHard ? 4500 : 4000;
   const safeRadius = +Math.max(
-    0.17,
-    (isHard ? 0.24 : 0.30) - Math.min(0.065, passCount * 0.011),
+    0.18,
+    (isHard ? 0.25 : 0.30) - Math.min(0.065, passCount * 0.011),
   ).toFixed(3);
-  const jitterAmp = +Math.min(0.55, 0.21 * speedScale).toFixed(3);
+  const jitterAmp = +Math.min(0.46, 0.20 * speedScale).toFixed(3);
   const jitterSeed = hashSeed(`${seed}:jitter:${passCount}`);
   const spikeAtMs = hasFakeout ? randInt(rng, 1500, 2800) : null;
   const spikeAngle = hasFakeout ? +(rng() * Math.PI * 2).toFixed(3) : null;
@@ -601,6 +609,8 @@ export function verifyAttemptSubmission(puzzleInternal, submission, nowMs, attem
     }
     let prevT = -1;
     let validInRing = 0;
+    let firstValidT = null;
+    let lastValidT = null;
     for (const s of samples) {
       const tMs = Number(s?.tMs);
       const dist = Number(s?.dist);
@@ -610,13 +620,13 @@ export function verifyAttemptSubmission(puzzleInternal, submission, nowMs, attem
       prevT = tMs;
       if (dist <= solution.safeRadius + 0.035) {
         validInRing++;
+        if (firstValidT === null) firstValidT = tMs;
+        lastValidT = tMs;
       }
     }
-    const spanMs = Number(samples[samples.length - 1].tMs) - Number(samples[0].tMs);
-    if (spanMs < solution.holdDurationMs - 700) {
-      return { ok: false, reason: 'TELEMETRY_SPAN_SHORT', elapsedMs };
-    }
-    if (validInRing / samples.length < 0.72) {
+    const minValidSamples = Math.max(10, Math.floor(solution.holdDurationMs / 260));
+    const validSpanMs = firstValidT !== null && lastValidT !== null ? lastValidT - firstValidT : 0;
+    if (validInRing < minValidSamples || validSpanMs < solution.holdDurationMs - 850) {
       return { ok: false, reason: 'OUT_OF_RING', elapsedMs };
     }
     return { ok: true, elapsedMs };

@@ -114,9 +114,12 @@ function mountGridSurge(
       </div>
       ${
         spec.decoyCell !== null
-          ? `<div class="fakeout-strip">🎭 FAKEOUT: Skip the AMBER glitch node!</div>`
+          ? `<div class="fakeout-strip">🎭 FAKEOUT: Skip the AMBER ⚠ glitch node!</div>`
           : ''
       }
+      <div class="stage-pips" id="grid-pips">
+        ${spec.sequence.map((_, i) => `<span class="pip" data-gpip="${i}"></span>`).join('')}
+      </div>
       <div class="surge-grid" id="surge-grid" style="--grid-n:${spec.gridSize}"></div>
     </div>
   `;
@@ -153,6 +156,8 @@ function mountGridSurge(
         return;
       }
 
+      host.querySelector(`[data-gpip="${stepIdx}"]`)?.classList.add('is-locked');
+
       if (tapped.length >= spec.sequence.length) {
         done = true;
         cb.onComplete({
@@ -183,11 +188,18 @@ function mountGridSurge(
       if (done) return;
       const el = cells[ev.cell];
       el.classList.add(ev.decoy ? 'is-decoy-flash' : 'is-flash');
-      if (ev.decoy) sfx.warn();
-      else sfx.blip(ev.cell);
+      if (ev.decoy) {
+        el.innerHTML = '<span>⚠</span>';
+        sfx.warn();
+      } else {
+        sfx.blip(ev.cell);
+      }
     }, cursor);
     const tOff = window.setTimeout(() => {
-      cells[ev.cell]?.classList.remove('is-flash', 'is-decoy-flash');
+      const el = cells[ev.cell];
+      if (!el) return;
+      el.classList.remove('is-flash', 'is-decoy-flash');
+      if (ev.decoy) el.innerHTML = `<span>${ev.cell + 1}</span>`;
     }, cursor + spec.flashMs);
     timers.push(tOn, tOff);
     cursor += spec.flashMs + gapMs;
@@ -242,8 +254,12 @@ function mountFrequencyLock(
   const lockBtn = host.querySelector('#freq-lock-btn') as HTMLButtonElement;
   const ctx = canvas.getContext('2d')!;
 
+  let lockFlashUntil = 0;
+  let missFreeze: { needle: number; targetCenter: number } | null = null;
+  let missTimer: number | null = null;
+
   const draw = () => {
-    if (done) return;
+    if (done && !missFreeze) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rect = canvas.getBoundingClientRect();
     const w = Math.max(260, Math.round(rect.width));
@@ -255,8 +271,8 @@ function mountFrequencyLock(
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const tMs = Math.max(0, Date.now() - startedAt);
-    const stage = spec.stages[stageIdx];
-    const needle = evalFrequencyWave(stage, tMs);
+    const stage = spec.stages[Math.min(stageIdx, spec.stages.length - 1)];
+    const needle = missFreeze ? missFreeze.needle : evalFrequencyWave(stage, tMs);
 
     // Background grid
     ctx.fillStyle = '#070a0f';
@@ -322,6 +338,25 @@ function mountFrequencyLock(
     ctx.arc(nx, h / 2, 7, 0, Math.PI * 2);
     ctx.fill();
 
+    if (Date.now() < lockFlashUntil) {
+      ctx.fillStyle = 'rgba(0, 245, 160, 0.16)';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#00f5a0';
+      ctx.font = 'bold 14px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('✓ SIGNAL LOCKED!', w / 2, 24);
+    }
+
+    if (missFreeze) {
+      ctx.fillStyle = 'rgba(255, 46, 85, 0.18)';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#ff2e55';
+      ctx.font = 'bold 14px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('✕ SIGNAL MISSED — DETONATING!', w / 2, 24);
+      return;
+    }
+
     rafId = requestAnimationFrame(draw);
   };
 
@@ -335,14 +370,19 @@ function mountFrequencyLock(
 
     if (!hit) {
       done = true;
+      missFreeze = { needle, targetCenter: stage.targetCenter };
       cancelAnimationFrame(rafId);
+      draw();
       sfx.boom();
       haptic.notify('error');
-      cb.onFail({ locks, elapsedMs: tMs, failed: true });
+      missTimer = window.setTimeout(() => {
+        cb.onFail({ locks, elapsedMs: tMs, failed: true });
+      }, 320);
       return;
     }
 
     locks.push({ stageIndex: stageIdx, tMs });
+    lockFlashUntil = Date.now() + 260;
     sfx.lock(stageIdx);
     haptic.impact('medium');
     host.querySelector(`[data-pip="${stageIdx}"]`)?.classList.add('is-locked');
@@ -361,6 +401,7 @@ function mountFrequencyLock(
   return {
     destroy() {
       done = true;
+      if (missTimer) clearTimeout(missTimer);
       cancelAnimationFrame(rafId);
     },
   };
@@ -398,7 +439,7 @@ function mountSteadyHands(
         <span class="badge-mono" id="steady-mode">MODE: TOUCH DRAG</span>
         <span class="badge-mono" id="steady-pct">HOLD 0%</span>
       </div>
-      <p class="steady-hint" id="steady-hint">Keep the voltage dot inside the emerald ring for ${(spec.holdDurationMs / 1000).toFixed(1)}s.</p>
+      <p class="steady-hint" id="steady-hint">Drag anywhere on the scope (or tilt phone) to hold the dot inside the emerald ring for ${(spec.holdDurationMs / 1000).toFixed(1)}s.</p>
       <canvas class="tactical-canvas steady-canvas" id="steady-canvas" width="280" height="240"></canvas>
     </div>
   `;
@@ -455,13 +496,16 @@ function mountSteadyHands(
     const tMs = Math.max(0, Date.now() - startedAt);
     const tSec = tMs / 1000;
 
-    // Deterministic jitter drift force
+    // Smooth 550ms ramp-in so dot spawns calm inside ring before full jitter
+    const ramp = Math.min(1, tMs / 550);
     let driftX =
-      Math.sin(tSec * 2.1 + s1) * spec.jitterAmp * 0.72 +
-      Math.cos(tSec * 4.3 + s2) * spec.jitterAmp * 0.35;
+      (Math.sin(tSec * 2.1 + s1) * spec.jitterAmp * 0.72 +
+        Math.cos(tSec * 4.3 + s2) * spec.jitterAmp * 0.35) *
+      ramp;
     let driftY =
-      Math.cos(tSec * 1.9 + s2) * spec.jitterAmp * 0.72 +
-      Math.sin(tSec * 3.8 + s1) * spec.jitterAmp * 0.35;
+      (Math.cos(tSec * 1.9 + s2) * spec.jitterAmp * 0.72 +
+        Math.sin(tSec * 3.8 + s1) * spec.jitterAmp * 0.35) *
+      ramp;
 
     // Fakeout magnetic spike pulse
     let spikeActive = false;

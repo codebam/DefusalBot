@@ -136,6 +136,22 @@ test('steady_hands verifies hold duration and sample telemetry', () => {
   );
   assert.equal(ok.ok, true);
 
+  // Recovery scenario: 2.5s out of ring, then 4.2s steady inside ring -> must PASS
+  const recoverySamples = [];
+  for (let t = 200; t <= 2400; t += 200) {
+    recoverySamples.push({ tMs: t, dist: p.solution.safeRadius + 0.25, inRing: false });
+  }
+  for (let t = 2600; t <= 6800; t += 200) {
+    recoverySamples.push({ tMs: t, dist: p.solution.safeRadius * 0.4, inRing: true });
+  }
+  const recovered = verifyAttemptSubmission(
+    p,
+    { holdMs: 4100, samples: recoverySamples, sensorMode: 'touch', elapsedMs: 6800 },
+    start + 6900,
+    start,
+  );
+  assert.equal(recovered.ok, true);
+
   // Reject impossible speedhack (holdMs > server elapsed)
   const speedhack = verifyAttemptSubmission(
     p,
@@ -144,6 +160,29 @@ test('steady_hands verifies hold duration and sample telemetry', () => {
     start,
   );
   assert.equal(speedhack.ok, false);
+});
+
+test('all 4 puzzles escalate difficulty as pot / passCount increases', () => {
+  const w0 = generatePuzzleInternal('esc-w', 'wire_cut', { passCount: 0, action: 'pass' }).publicSpec;
+  const w6 = generatePuzzleInternal('esc-w', 'wire_cut', { passCount: 6, action: 'pass' }).publicSpec;
+  assert.ok(w6.wires.length > w0.wires.length);
+  assert.ok(w6.requiredCuts > w0.requiredCuts);
+
+  const g0 = generatePuzzleInternal('esc-g', 'grid_surge', { passCount: 0, action: 'pass' }).publicSpec;
+  const g5 = generatePuzzleInternal('esc-g', 'grid_surge', { passCount: 5, action: 'pass' }).publicSpec;
+  assert.ok(g5.gridSize > g0.gridSize);
+  assert.ok(g5.sequence.length > g0.sequence.length);
+  assert.ok(g5.flashMs < g0.flashMs);
+
+  const f0 = generatePuzzleInternal('esc-f', 'frequency_lock', { passCount: 0, action: 'pass' }).publicSpec;
+  const f5 = generatePuzzleInternal('esc-f', 'frequency_lock', { passCount: 5, action: 'pass' }).publicSpec;
+  assert.ok(f5.stages[0].freq > f0.stages[0].freq);
+  assert.ok(f5.stages[0].halfWidth < f0.stages[0].halfWidth);
+
+  const s0 = generatePuzzleInternal('esc-s', 'steady_hands', { passCount: 0, action: 'pass' }).publicSpec;
+  const s5 = generatePuzzleInternal('esc-s', 'steady_hands', { passCount: 5, action: 'pass' }).publicSpec;
+  assert.ok(s5.safeRadius < s0.safeRadius);
+  assert.ok(s5.jitterAmp > s0.jitterAmp);
 });
 
 test('all puzzle types generate cleanly and formatters produce HTML cards', () => {
