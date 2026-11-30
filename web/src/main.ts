@@ -49,6 +49,7 @@ let prefs: ClientPrefs = { audio: true, haptics: true };
 let activeTab: TabId = 'bomb';
 let lbScope: 'chat' | 'global' = 'global';
 let leaderboard: LeaderboardResponse | null = null;
+let lbLoading = false;
 let clockSkewMs = 0;
 
 let toastMsg: { text: string; kind: 'info' | 'error' | 'success' } | null = null;
@@ -133,6 +134,9 @@ async function refreshState(bombId?: string): Promise<void> {
     }
     if (res.startParam === 'drop' && !res.activeBomb) {
       activeTab = 'drop';
+    } else if (res.startParam === 'ranks') {
+      activeTab = 'ranks';
+      refreshLeaderboard();
     }
     startFuseLoop();
     render();
@@ -142,11 +146,15 @@ async function refreshState(bombId?: string): Promise<void> {
 }
 
 async function refreshLeaderboard(): Promise<void> {
+  lbLoading = true;
+  render();
   try {
     leaderboard = await callEndpoint<LeaderboardResponse>('getLeaderboard', { scope: lbScope });
-    render();
   } catch (err) {
     showToast((err as Error).message || 'Failed to load leaderboard', 'error');
+  } finally {
+    lbLoading = false;
+    render();
   }
 }
 
@@ -680,9 +688,11 @@ function renderRanksTab(): string {
 
       <div class="lb-list">
         ${
-          entries.length === 0
-            ? `<p style="color:var(--muted);text-align:center;padding:16px">No defusals recorded here yet.</p>`
-            : entries
+          lbLoading && entries.length === 0
+            ? `<p style="color:var(--muted);text-align:center;padding:16px">Loading Bomb Squad rankings...</p>`
+            : entries.length === 0
+              ? `<p style="color:var(--muted);text-align:center;padding:16px">No defusals recorded here yet.</p>`
+              : entries
                 .map((u, i) => {
                   const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i + 1}`;
                   const label = u.username ? `@${u.username}` : u.firstName;

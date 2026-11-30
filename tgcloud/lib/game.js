@@ -688,6 +688,7 @@ export function formatBombCard(bomb, botUsername, nowMs = Date.now()) {
   );
 
   const deepLink = buildStartAppUrl(botUsername, `bomb_${bomb.id}`);
+  const ranksLink = buildStartAppUrl(botUsername, 'ranks');
   return {
     text: lines.join('\n'),
     parse_mode: 'HTML',
@@ -696,7 +697,7 @@ export function formatBombCard(bomb, botUsername, nowMs = Date.now()) {
         [{ text: `⚡ OPEN BOMB (${bomb.pot} pts)`, url: deepLink }],
         [
           { text: '💥 Check Fuse', callback_data: `chk:${bomb.id}` },
-          { text: '🏆 Leaderboard', callback_data: 'lb:chat' },
+          { text: '🏆 Leaderboard', url: ranksLink },
         ],
       ],
     },
@@ -751,6 +752,7 @@ export function formatDetonationCard(bomb, victimLabel, killerLabel, bounty, tem
   ];
 
   const rematchLink = buildStartAppUrl(botUsername, 'drop');
+  const ranksLink = buildStartAppUrl(botUsername, 'ranks');
   return {
     text: lines.join('\n'),
     parse_mode: 'HTML',
@@ -758,7 +760,7 @@ export function formatDetonationCard(bomb, victimLabel, killerLabel, bounty, tem
       inline_keyboard: [
         [
           { text: '💣 Rematch / Drop Bomb', url: rematchLink },
-          { text: '🏆 Leaderboard', callback_data: 'lb:chat' },
+          { text: '🏆 Leaderboard', url: ranksLink },
         ],
       ],
     },
