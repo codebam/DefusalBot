@@ -80,9 +80,9 @@ function showToast(text: string, kind: 'info' | 'error' | 'success' = 'info'): v
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
     toastMsg = null;
-    render();
+    if (!currentAttempt) render();
   }, 3800);
-  render();
+  if (!currentAttempt) render();
 }
 
 function formatFuseClock(ms: number): string {
@@ -208,6 +208,11 @@ async function beginAttempt(action: 'pass' | 'defuse'): Promise<void> {
       action,
     });
     clockSkewMs = attempt.serverNow - Date.now();
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    toastMsg = null;
     currentAttempt = attempt;
     resultState = null;
     setPuzzleInteractionLock(true);
