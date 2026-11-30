@@ -29,7 +29,7 @@ const WIRE_PALETTE: Record<string, { main: string; glow: string; label: string }
   purple: { main: '#b967ff', glow: 'rgba(185, 103, 255, 0.5)', label: 'PURPLE' },
 };
 
-// 1. WIRE CUT
+// 1. WIRE CUT — Overlapping woven Bezier cables across brushed steel chassis
 function mountWireCut(
   host: HTMLElement,
   spec: WireCutSpec,
@@ -48,34 +48,214 @@ function mountWireCut(
       <div class="manual-box">
         ${spec.rules.map((r, i) => `<p class="manual-rule"><span class="rule-num">${i + 1}.</span> ${r}</p>`).join('')}
       </div>
-      <div class="wire-rack" id="wire-rack"></div>
+      <div class="wire-board" id="wire-board"></div>
     </div>
   `;
 
-  const rack = host.querySelector('#wire-rack') as HTMLElement;
+  const board = host.querySelector('#wire-board') as HTMLElement;
   const progressEl = host.querySelector('#wire-progress') as HTMLElement;
 
-  spec.wires.forEach((color, idx) => {
-    const pal = WIRE_PALETTE[color] || WIRE_PALETTE.white;
-    const isDecoy = spec.decoyIndex === idx;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `wire-row${isDecoy ? ' wire-decoy' : ''}`;
-    btn.setAttribute('aria-label', `Wire ${idx + 1} ${pal.label}`);
-    btn.innerHTML = `
-      <span class="wire-terminal">#${idx + 1}</span>
-      <span class="wire-cable" style="--wire-color:${pal.main};--wire-glow:${pal.glow}">
-        <span class="wire-tag">${pal.label}${isDecoy ? ' ⚠ CUT!' : ''}</span>
-      </span>
-      <span class="wire-terminal">✂</span>
-    `;
+  const n = spec.wires.length;
+  const vbW = 340;
+  const rowGap = 46;
+  const padY = 28;
+  const vbH = padY * 2 + (n - 1) * rowGap;
+  const leftX = 76;
+  const rightX = 296;
 
-    btn.addEventListener('click', () => {
-      if (done || btn.classList.contains('is-cut')) return;
-      btn.classList.add('is-cut');
+  // Deterministic seed from serial so cable weaving is reproducible & always crosses nicely
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < spec.serial.length; i++) {
+    h ^= spec.serial.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  const nextRand = () => {
+    h = (h + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(h ^ (h >>> 15), 1 | h);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  // Build right-side socket permutation guaranteed to have multiple overlaps
+  const rightSlots = Array.from({ length: n }, (_, i) => i);
+  for (let i = n - 1; i > 0; i--) {
+    const j = Math.floor(nextRand() * (i + 1));
+    [rightSlots[i], rightSlots[j]] = [rightSlots[j], rightSlots[i]];
+  }
+  // Ensure at least two adjacent wires cross if shuffle ended up mostly straight
+  let crossings = 0;
+  for (let i = 0; i < n; i++) {
+    if (rightSlots[i] !== i) crossings++;
+  }
+  if (crossings < 2 && n >= 3) {
+    [rightSlots[0], rightSlots[n - 1]] = [rightSlots[n - 1], rightSlots[0]];
+    [rightSlots[1], rightSlots[Math.min(2, n - 1)]] = [
+      rightSlots[Math.min(2, n - 1)],
+      rightSlots[1],
+    ];
+  }
+
+  // Deterministic z-order so wires naturally weave over & under each other
+  const drawOrder = Array.from({ length: n }, (_, i) => i);
+  for (let i = n - 1; i > 0; i--) {
+    const j = Math.floor(nextRand() * (i + 1));
+    [drawOrder[i], drawOrder[j]] = [drawOrder[j], drawOrder[i]];
+  }
+
+  // Precompute cubic Bezier geometry for every wire
+  const geom = spec.wires.map((color, idx) => {
+    const y1 = padY + idx * rowGap;
+    const y2 = padY + rightSlots[idx] * rowGap;
+    const waveOffset = (nextRand() - 0.5) * 44;
+    const c1x = leftX + 68 + (nextRand() - 0.5) * 26;
+    const c2x = rightX - 68 + (nextRand() - 0.5) * 26;
+    const c1y = Math.max(14, Math.min(vbH - 14, y1 + waveOffset));
+    const c2y = Math.max(14, Math.min(vbH - 14, y2 - waveOffset));
+    const d = `M ${leftX} ${y1} C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${rightX} ${y2}`;
+    // Exact Bezier midpoint (t = 0.5) for cut gap & spark burst
+    const midX = 0.125 * leftX + 0.375 * c1x + 0.375 * c2x + 0.125 * rightX;
+    const midY = 0.125 * y1 + 0.375 * c1y + 0.375 * c2y + 0.125 * y2;
+    return { color, idx, y1, y2, d, midX, midY };
+  });
+
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${vbW} ${vbH}`);
+  svg.setAttribute('class', 'wire-svg');
+  svg.setAttribute('role', 'group');
+  svg.setAttribute('aria-label', 'Wire bundle');
+
+  // Subtle circuit-board background traces & terminal rails
+  const bgGroup = document.createElementNS(NS, 'g');
+  bgGroup.innerHTML = `
+    <rect x="4" y="4" width="${vbW - 8}" height="${vbH - 8}" rx="12" fill="#080c14" stroke="#1f2a3d" stroke-width="1.5"/>
+    <rect x="64" y="10" width="16" height="${vbH - 20}" rx="4" fill="#131b29" stroke="#28354d" stroke-width="1"/>
+    <rect x="290" y="10" width="16" height="${vbH - 20}" rx="4" fill="#131b29" stroke="#28354d" stroke-width="1"/>
+  `;
+  svg.appendChild(bgGroup);
+
+  // Left numbered color badges + right socket pins
+  geom.forEach((g) => {
+    const pal = WIRE_PALETTE[g.color] || WIRE_PALETTE.white;
+    const isDecoy = spec.decoyIndex === g.idx;
+    const pinGroup = document.createElementNS(NS, 'g');
+    pinGroup.setAttribute('class', `wire-pin-label${isDecoy ? ' is-decoy-pin' : ''}`);
+    pinGroup.innerHTML = `
+      <rect x="10" y="${g.y1 - 12}" width="52" height="24" rx="7" fill="#101724" stroke="${isDecoy ? '#ffb703' : pal.main}" stroke-width="${isDecoy ? 2 : 1.3}"/>
+      <text x="20" y="${g.y1 + 4}" fill="#8a9bb8" font-family="monospace" font-size="10" font-weight="800">#${g.idx + 1}</text>
+      <circle cx="48" cy="${g.y1}" r="5.5" fill="${pal.main}"/>
+      <circle cx="${leftX}" cy="${g.y1}" r="4.5" fill="#2c3a52" stroke="#6c7f9e" stroke-width="1.2"/>
+      <circle cx="${rightX}" cy="${g.y2}" r="4.5" fill="#2c3a52" stroke="#6c7f9e" stroke-width="1.2"/>
+      <text x="319" y="${g.y2 + 4}" fill="#536582" font-family="monospace" font-size="10" font-weight="700" text-anchor="middle">${String.fromCharCode(65 + rightSlots[g.idx])}</text>
+    `;
+    svg.appendChild(pinGroup);
+  });
+
+  // Render overlapping cables in shuffled z-order
+  const wireGroups = new Map<number, SVGGElement>();
+
+  drawOrder.forEach((idx) => {
+    const g = geom[idx];
+    const pal = WIRE_PALETTE[g.color] || WIRE_PALETTE.white;
+    const isDecoy = spec.decoyIndex === idx;
+
+    const grp = document.createElementNS(NS, 'g');
+    grp.setAttribute('class', `wire-cable-group${isDecoy ? ' wire-decoy' : ''}`);
+    grp.setAttribute('role', 'button');
+    grp.setAttribute('tabindex', '0');
+    grp.setAttribute('aria-label', `Wire ${idx + 1} ${pal.label}`);
+
+    // Shadow layer creates crisp over/under crossover separation
+    const shadow = document.createElementNS(NS, 'path');
+    shadow.setAttribute('d', g.d);
+    shadow.setAttribute('fill', 'none');
+    shadow.setAttribute('stroke', '#04060a');
+    shadow.setAttribute('stroke-width', '17');
+    shadow.setAttribute('stroke-linecap', 'round');
+
+    // Outer glow aura
+    const glow = document.createElementNS(NS, 'path');
+    glow.setAttribute('d', g.d);
+    glow.setAttribute('fill', 'none');
+    glow.setAttribute('stroke', pal.glow);
+    glow.setAttribute('stroke-width', '14');
+    glow.setAttribute('stroke-linecap', 'round');
+
+    // Core colored cable
+    const core = document.createElementNS(NS, 'path');
+    core.setAttribute('d', g.d);
+    core.setAttribute('fill', 'none');
+    core.setAttribute('stroke', pal.main);
+    core.setAttribute('stroke-width', '9.5');
+    core.setAttribute('stroke-linecap', 'round');
+    core.setAttribute('class', 'wire-core-path');
+
+    // Glossy specular ridge along cable
+    const sheen = document.createElementNS(NS, 'path');
+    sheen.setAttribute('d', g.d);
+    sheen.setAttribute('fill', 'none');
+    sheen.setAttribute('stroke', 'rgba(255,255,255,0.42)');
+    sheen.setAttribute('stroke-width', '2');
+    sheen.setAttribute('stroke-linecap', 'round');
+    sheen.setAttribute('class', 'wire-sheen-path');
+
+    // Wide invisible touch target along the cable + left badge click area
+    const hitPath = document.createElementNS(NS, 'path');
+    hitPath.setAttribute('d', g.d);
+    hitPath.setAttribute('fill', 'none');
+    hitPath.setAttribute('stroke', 'transparent');
+    hitPath.setAttribute('stroke-width', '30');
+    hitPath.setAttribute('stroke-linecap', 'round');
+
+    const hitBadge = document.createElementNS(NS, 'rect');
+    hitBadge.setAttribute('x', '8');
+    hitBadge.setAttribute('y', String(g.y1 - 16));
+    hitBadge.setAttribute('width', '62');
+    hitBadge.setAttribute('height', '32');
+    hitBadge.setAttribute('fill', 'transparent');
+
+    grp.append(shadow, glow, core, sheen, hitPath, hitBadge);
+
+    if (isDecoy) {
+      const warn = document.createElementNS(NS, 'text');
+      warn.setAttribute('x', String(g.midX));
+      warn.setAttribute('y', String(g.midY - 9));
+      warn.setAttribute('text-anchor', 'middle');
+      warn.setAttribute('fill', '#ffb703');
+      warn.setAttribute('font-family', 'monospace');
+      warn.setAttribute('font-size', '10');
+      warn.setAttribute('font-weight', '900');
+      warn.textContent = '⚠ CUT!';
+      grp.appendChild(warn);
+    }
+
+    const triggerCut = () => {
+      if (done || grp.classList.contains('is-cut')) return;
+      grp.classList.add('is-cut');
       sfx.snip();
       haptic.impact('medium');
+
+      // Visually sever the cable in the middle with copper tips + amber spark
+      const totalLen = core.getTotalLength();
+      const half = Math.max(10, totalLen * 0.42);
+      const gap = Math.max(18, totalLen * 0.16);
+      const dash = `${half} ${gap} ${totalLen}`;
+      core.setAttribute('stroke-dasharray', dash);
+      sheen.setAttribute('stroke-dasharray', dash);
+      glow.setAttribute('stroke-dasharray', dash);
+      shadow.setAttribute('stroke-dasharray', dash);
+
+      const spark = document.createElementNS(NS, 'g');
+      spark.setAttribute('class', 'cut-spark');
+      spark.innerHTML = `
+        <circle cx="${g.midX}" cy="${g.midY}" r="7" fill="#ffb703" opacity="0.85"/>
+        <text x="${g.midX}" y="${g.midY + 4}" text-anchor="middle" fill="#fff" font-size="11" font-weight="900">✂</text>
+      `;
+      grp.appendChild(spark);
+
       cutIndices.push(idx);
+      const pillBtn = legend.querySelector<HTMLButtonElement>(`[data-cut-wire="${idx}"]`);
+      if (pillBtn) pillBtn.disabled = true;
       progressEl.textContent = `${cutIndices.length}/${spec.requiredCuts}`;
 
       if (cutIndices.length >= spec.requiredCuts) {
@@ -83,9 +263,39 @@ function mountWireCut(
         const elapsedMs = Math.max(650, Date.now() - startedAt);
         cb.onComplete({ cutIndices, elapsedMs });
       }
+    };
+
+    grp.addEventListener('click', triggerCut);
+    grp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        triggerCut();
+      }
     });
-    rack.appendChild(btn);
+
+    wireGroups.set(idx, grp);
+    svg.appendChild(grp);
   });
+
+  // Compact color legend beneath board so colors are crystal clear for every player
+  const legend = document.createElement('div');
+  legend.className = 'wire-legend';
+  legend.innerHTML = spec.wires
+    .map((c, i) => {
+      const pal = WIRE_PALETTE[c] || WIRE_PALETTE.white;
+      return `<button type="button" class="wire-pill-btn" data-cut-wire="${i}" style="--wire-color:${pal.main}"><span>#${i + 1}</span> ${pal.label}</button>`;
+    })
+    .join('');
+
+  legend.querySelectorAll<HTMLButtonElement>('[data-cut-wire]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const i = Number(b.dataset.cutWire);
+      wireGroups.get(i)?.dispatchEvent(new Event('click'));
+      b.disabled = true;
+    });
+  });
+
+  board.append(svg, legend);
 
   return {
     destroy() {

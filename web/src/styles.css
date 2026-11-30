@@ -468,79 +468,71 @@ p {
   font-weight: 800;
 }
 
-/* Wire Cut */
-.wire-rack {
+/* Wire Cut — Overlapping Woven Cable Board */
+.wire-board {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
 }
 
-.wire-row {
-  display: grid;
-  grid-template-columns: 36px 1fr 36px;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  background: #0b0f18;
-  border: 1px solid var(--border);
-  border-radius: 12px;
+.wire-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  user-select: none;
+  touch-action: manipulation;
 }
 
-.wire-row.wire-decoy {
-  border-color: var(--amber);
-  animation: pulse-decoy 0.65s infinite alternate;
+.wire-cable-group {
+  cursor: pointer;
+  transition: opacity 0.15s ease, filter 0.15s ease;
 }
 
-@keyframes pulse-decoy {
+.wire-cable-group:hover .wire-core-path {
+  filter: brightness(1.25);
+}
+
+.wire-cable-group.wire-decoy .wire-core-path {
+  animation: wire-decoy-pulse 0.6s infinite alternate;
+}
+
+@keyframes wire-decoy-pulse {
   from {
-    box-shadow: 0 0 0 rgba(255, 183, 3, 0);
+    filter: brightness(0.95);
   }
   to {
-    box-shadow: 0 0 14px rgba(255, 183, 3, 0.45);
+    filter: brightness(1.5) drop-shadow(0 0 6px #ffb703);
   }
 }
 
-.wire-terminal {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 800;
-  color: var(--muted);
-  text-align: center;
+.wire-cable-group.is-cut {
+  opacity: 0.45;
+  cursor: default;
 }
 
-.wire-cable {
-  height: 22px;
-  border-radius: 999px;
-  background: var(--wire-color);
-  box-shadow: 0 0 14px var(--wire-glow);
+.wire-legend {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  position: relative;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.wire-tag {
+.wire-pill-btn {
+  flex: 1 1 30%;
+  min-block-size: 36px;
+  min-inline-size: 86px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  background: #0b101a;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--wire-color);
   font-family: var(--font-mono);
   font-size: 11px;
-  font-weight: 900;
-  color: #090b10;
-  background: rgba(255, 255, 255, 0.85);
-  padding: 1px 8px;
-  border-radius: 999px;
+  font-weight: 800;
+  text-align: left;
 }
 
-.wire-row.is-cut {
-  opacity: 0.4;
-}
-
-.wire-row.is-cut .wire-cable {
-  background: repeating-linear-gradient(
-    90deg,
-    var(--wire-color) 0 38%,
-    transparent 38% 62%,
-    var(--wire-color) 62% 100%
-  );
-  box-shadow: none;
+.wire-pill-btn span {
+  color: var(--muted);
 }
 
 /* Grid Surge */
